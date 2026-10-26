@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
+using System.Linq;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
@@ -437,7 +438,51 @@ public static partial class McpMod
         {
             ["relic_bag_generation"] = RelicBagGeneration,
             ["players"] = players,
+            ["shared"] = BuildSharedRelicGrabBag(runState),
         };
+    }
+
+    /// <summary>Observe shared deques and TreasureRoomRelics in the same callback.</summary>
+    private static Dictionary<string, object?>? BuildSharedRelicGrabBag(RunState runState)
+    {
+        try
+        {
+            var bag = runState.SharedRelicGrabBag;
+            var deques = BuildRelicDeques(bag);
+            if (deques == null) return null;
+            var type = bag.GetType();
+            if (type.GetField("_refreshAllowed", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(bag) is not bool refresh)
+                return null;
+            Dictionary<string, object?>? original = null;
+            if (refresh)
+            {
+                if (type.GetField("_originalRelics", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(bag) is not IEnumerable relics)
+                    return null;
+                original = new Dictionary<string, object?>();
+                foreach (var item in relics)
+                {
+                    if (item is not MegaCrit.Sts2.Core.Models.RelicModel relic) return null;
+                    var rarity = SnakeCase(relic.Rarity.ToString());
+                    if (!original.TryGetValue(rarity, out var values))
+                        original[rarity] = values = new List<string>();
+                    ((List<string>)values!).Add(relic.Id.Entry);
+                }
+            }
+            var streams = BuildRngStreams(runState);
+            if (streams == null || !streams.TryGetValue("treasure_room_relics", out var rng) || rng == null)
+                return null;
+            return new Dictionary<string, object?>
+            {
+                ["deques"] = deques,
+                ["original"] = original,
+                ["refresh_allowed"] = refresh,
+                ["rng"] = rng,
+                ["player_count"] = runState.Players.Count,
+                ["tutorial_first_chest"] = runState.UnlockState.NumberOfRuns == 0 &&
+                    !runState.MapPointHistory.SelectMany(entries => entries).Any(entry => entry.HasRoomOfType(MegaCrit.Sts2.Core.Rooms.RoomType.Treasure)),
+            };
+        }
+        catch { return null; }
     }
 
     /// <summary>
@@ -446,16 +491,15 @@ public static partial class McpMod
     /// </summary>
     /// <remarks>
     /// ORDER IS THE POINT, and so is both ends of it. Reward sources take the
-    /// front (RelicFactory.PullNextRelicFromFront - elites, chests, events,
-    /// ancients) while a merchant takes the BACK
+    /// front (RelicFactory.PullNextRelicFromFront - elites and event rewards)
+    /// while a merchant takes the BACK
     /// (MerchantRelicEntry.FillSlot -> PullNextRelicFromBack, filtered to
     /// IsAllowedInShops), so exporting a head or a summary would predict the
     /// wrong half of the run.
     ///
     /// The bag is per PLAYER, which is what multiplayer needs: every player
-    /// draws from their own deques. RunState.SharedRelicGrabBag is deliberately
-    /// NOT exported by this player endpoint; treasure rooms draw from the
-    /// shared bag separately. The MP fallback queue IS exported: NTreasureRoomRelicCollection
+    /// draws from their own deques. Treasure rooms draw from the separately
+    /// exported root shared snapshot. The MP fallback queue is exported: NTreasureRoomRelicCollection
     /// moves a relic a teammate claimed into it, and GetAvailableDeque falls
     /// back to it once a rarity is exhausted.
     ///
@@ -465,10 +509,12 @@ public static partial class McpMod
     /// are exported rather than inferred from what the player is holding.
     /// </remarks>
     private static Dictionary<string, object?>? BuildRelicGrabBag(Player player)
+        => BuildRelicDeques(player.RelicGrabBag);
+
+    private static Dictionary<string, object?>? BuildRelicDeques(RelicGrabBag bag)
     {
         try
         {
-            var bag = player.RelicGrabBag;
             if (bag == null || !bag.IsPopulated)
                 return null;
 
@@ -489,6 +535,10 @@ public static partial class McpMod
             if (fallback == null)
                 return null; // An unreadable queue cannot certify exhaustion.
             result["mp_fallback"] = fallback;
+            // A missing key in the complete source serialization is an empty
+            // deque, as RelicGrabBag.GetDeque creates it on first access.
+            foreach (var rarity in new[] { "common", "uncommon", "rare", "shop" })
+                result.TryAdd(rarity, new List<string>());
 
             return result.Count > 0 ? result : null;
         }
@@ -516,8 +566,9 @@ public static partial class McpMod
                 var idProp = relic?.GetType().GetProperty("Id");
                 var id = idProp?.GetValue(relic);
                 var entry = id?.GetType().GetProperty("Entry")?.GetValue(id) as string;
-                if (entry != null)
-                    ids.Add(entry);
+                if (entry == null)
+                    return null;
+                ids.Add(entry);
             }
             return ids;
         }

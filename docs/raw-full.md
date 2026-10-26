@@ -2098,7 +2098,30 @@ deques:
 }
 ```
 
-`mp_fallback` is always exported, including an empty list. If its private source queue cannot be read, the bag export is unavailable rather than claiming exhaustion. After the normal rarity escalation is exhausted, front rewards and filtered merchant back pulls draw from this queue.
+`mp_fallback` is always exported, including an empty list. If its private source queue or any identity cannot be read, the bag export is unavailable rather than claiming exhaustion. After the normal rarity escalation is exhausted, front rewards and filtered merchant back pulls draw from this queue.
+
+The response also includes a separate `shared` object for treasure rooms:
+
+```jsonc
+{
+  "shared": {
+    "deques": {"common": ["ANCHOR"], "uncommon": [], "rare": [], "shop": [], "mp_fallback": []},
+    "original": null,
+    "refresh_allowed": false,
+    "rng": {"seed": 123456, "counter": 3},
+    "player_count": 1,
+    "tutorial_first_chest": false
+  }
+}
+```
+
+This example is a restored bag, which cannot refresh. A fresh bag exports
+`refresh_allowed: true` and the complete original pool grouped by rarity,
+retaining its input order before the initial shuffle. Removal never edits
+that original pool. `rng` is the current `RunRng.TreasureRoomRelics`, observed
+in the same callback as the shared deques; it is independent of player Rewards.
+`tutorial_first_chest` records the first-profile Gorget override for the next
+treasure. An unreadable shared snapshot is exported as `null`.
 
 Reward sources pull from the front, merchants pull from the back, and declined
 relics have already left the lists. Never sort or cache these deques across
