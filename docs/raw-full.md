@@ -942,6 +942,10 @@ them from the dedicated `GET /api/v1/mapdrawings` endpoint.
         "relic_id": "RELIC_ID",             // Only if option has a relic
         "relic_name": "Relic Name",         // Only if option has a relic
         "relic_description": "Relic desc.",  // Only if option has a relic
+        // Configured gameplay input, using the same shape as held relics.
+        "relic": {"id":"RELIC_ID", "counter":null,
+                  "is_used_up":false, "is_wax":false, "is_melted":false,
+                  "runtime":{ /* Relic-specific saved fields */ }},
         "keywords": [ /* Keyword Objects */ ]
       }
     ]
@@ -950,6 +954,10 @@ them from the dedicated `GET /api/v1/mapdrawings` endpoint.
   "player": { ... }
 }
 ```
+
+For Dusty Tome, `option.relic.runtime.ancient_card_id` contains its already
+selected stable card ID, such as `CORRUPTION`. Creating the offer spends the
+Rewards draw even when another relic is chosen; taking Tome performs no new draw.
 
 ### `rest_site` — Rest Site
 

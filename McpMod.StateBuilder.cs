@@ -2054,33 +2054,21 @@ public static partial class McpMod
         var relics = new List<Dictionary<string, object?>>();
         foreach (var relic in player.Relics)
         {
-            relics.Add(new Dictionary<string, object?>
+            var entry = BuildRelicInput(relic);
+            entry["name"] = SafeGetText(() => relic.Title);
+            entry["description"] = SafeGetText(() => relic.DynamicDescription);
+            entry["status"] = relic.Status.ToString();
+            entry["vars"] = relic.DynamicVars.ToDictionary(
+                pair => pair.Key,
+                pair => (object?)new Dictionary<string, object?>
             {
-                ["id"] = relic.Id.Entry,
-                ["name"] = SafeGetText(() => relic.Title),
-                ["description"] = SafeGetText(() => relic.DynamicDescription),
-                // Golden Compass hides its counter in the UI but the act it was
-                // picked up in decides whether every "?" this act is an Event,
-                // so a client predicting them needs it.
-                ["counter"] = relic is GoldenCompass compass
-                    ? compass.GoldenPathAct
-                    : (relic.ShowCounter ? relic.DisplayAmount : (int?)null),
-                ["status"] = relic.Status.ToString(),
-                ["is_used_up"] = relic.IsUsedUp,
-                ["is_wax"] = relic.IsWax,
-                ["is_melted"] = relic.IsMelted,
-                ["vars"] = relic.DynamicVars.ToDictionary(
-                    pair => pair.Key,
-                    pair => (object?)new Dictionary<string, object?>
-                    {
-                        ["base"] = pair.Value.BaseValue,
-                        ["enchanted"] = pair.Value.EnchantedValue,
-                        ["preview"] = pair.Value.PreviewValue,
-                        ["rendered"] = pair.Value.ToString()
-                    }),
-                ["runtime"] = BuildRelicRuntimeState(relic),
-                ["keywords"] = BuildHoverTips(relic.HoverTipsExcludingRelic)
+                ["base"] = pair.Value.BaseValue,
+                ["enchanted"] = pair.Value.EnchantedValue,
+                ["preview"] = pair.Value.PreviewValue,
+                ["rendered"] = pair.Value.ToString()
             });
+            entry["keywords"] = BuildHoverTips(relic.HoverTipsExcludingRelic);
+            relics.Add(entry);
         }
         return relics;
     }
@@ -2925,6 +2913,7 @@ public static partial class McpMod
                     };
                     if (opt.Relic != null)
                     {
+                        optData["relic"] = BuildRelicInput(opt.Relic);
                         optData["relic_id"] = opt.Relic.Id.Entry;
                         optData["relic_name"] = SafeGetText(() => opt.Relic.Title);
                         optData["relic_description"] = SafeGetText(() => opt.Relic.DynamicDescription);
