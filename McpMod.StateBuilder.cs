@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -2834,6 +2834,23 @@ public static partial class McpMod
         // Read the local mutable copy: CanonicalEvent always has base damage.
         if (eventModel.Id.Entry == "ABYSSAL_BATHS")
             state["next_damage"] = eventRoom.LocalMutableEvent.DynamicVars.Damage.BaseValue;
+
+        // The next dish and card callbacks share this private stream. A later
+        // option key alone cannot recover how far the event advanced it.
+        if (eventModel.Id.Entry == "ENDLESS_CONVEYOR")
+        {
+            var local = eventRoom.LocalMutableEvent;
+            var rolls = SafeGet(() => GetInstanceMemberValue(local, "NumOfGrabs"));
+            var rng = RngCoords(SafeGet(() => GetInstanceMemberValue(local, "Rng")));
+            if (rolls is int count && count > 0 && rng != null)
+            {
+                state["conveyor"] = new Dictionary<string, object?>
+                {
+                    ["rolls"] = count,
+                    ["rng"] = rng,
+                };
+            }
+        }
 
         // Check dialogue state for ancients
         bool inDialogue = false;
