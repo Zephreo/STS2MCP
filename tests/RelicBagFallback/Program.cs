@@ -56,7 +56,7 @@ var originals=ModelDb.RelicPool<SharedRelicPool>().GetUnlockedRelics(UnlockState
 run.SharedRelicGrabBag.Populate(originals,run.Rng.UpFront);
 var sharedExport=typeof(McpMod).GetMethod("BuildSharedRelicGrabBag",methods)!;
 var rng=run.Rng.TreasureRoomRelics;
-var counter=rng.Counter;
+var counter=ReadSourceCounter(rng);
 var snapshot=(Dictionary<string,object?>?)sharedExport.Invoke(null,[run]) ?? throw new Exception("A readable source shared bag requires a snapshot");
 if (!Equals(snapshot["refresh_allowed"],true) || !Equals(snapshot["player_count"],1) || !Equals(snapshot["tutorial_first_chest"],false))
     throw new Exception("Shared snapshot metadata must match the actual run");
@@ -68,7 +68,7 @@ foreach (var rarity in new[]{RelicRarity.Common,RelicRarity.Uncommon,RelicRarity
     if (!observed.SequenceEqual(expected)) throw new Exception("Shared export must retain original source order");
 }
 var stream=(Dictionary<string,object?>)snapshot["rng"]!;
-if (rng.Counter!=counter || !Equals(stream["counter"],counter))
+if (ReadSourceCounter(rng)!=counter || !Equals(stream["counter"],counter))
     throw new Exception("Observing the shared bag must not consume TreasureRoomRelics");
 var loaded=RelicGrabBag.FromSerializable(run.SharedRelicGrabBag.ToSerializable());
 typeof(RunState).GetProperty("SharedRelicGrabBag")!.SetValue(run,loaded);
@@ -82,6 +82,17 @@ history.Add(new List<MapPointHistoryEntry>{new() {MapPointType=MapPointType.Trea
 snapshot=(Dictionary<string,object?>)sharedExport.Invoke(null,[run])!;
 if (!Equals(snapshot["tutorial_first_chest"],false)) throw new Exception("An entered treasure consumes the tutorial condition");
 Console.WriteLine("9 real game shared treasure snapshot checks passed.");
+
+static int ReadSourceCounter(Rng rng)
+{
+    var type = typeof(Rng);
+    if (type.GetProperty("Counter")?.GetValue(rng) is int mainlineCounter)
+        return mainlineCounter;
+    if (type.GetField("_counter", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(rng)
+        is int betaCounter)
+        return betaCounter;
+    throw new InvalidOperationException("The game RNG does not expose a readable counter");
+}
 
 sealed class UnreadableFallback
 {

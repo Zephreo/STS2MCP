@@ -34,26 +34,34 @@ public static partial class McpMod
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    // The game's own release version, from the release_info.json shipped next to the executable.
+    // The game's own release metadata, from release_info.json next to the executable.
     // Fixed for the process, so it is read once — and only from the main thread (the manager is a
     // lazily-constructed singleton that touches Godot file IO). Null when the build ships without
     // a release_info.json, in which case the key is omitted from the state.
-    private static string? _gameVersion;
-    private static bool _gameVersionRead;
+    private static MegaCrit.Sts2.Core.Debug.ReleaseInfo? _gameRelease;
+    private static bool _gameReleaseRead;
 
-    internal static string? GameVersion()
+    private static MegaCrit.Sts2.Core.Debug.ReleaseInfo? GameRelease()
     {
-        if (_gameVersionRead) return _gameVersion;
-        _gameVersionRead = true;
+        if (_gameReleaseRead) return _gameRelease;
+        _gameReleaseRead = true;
         try
         {
-            _gameVersion = MegaCrit.Sts2.Core.Debug.ReleaseInfoManager.Instance.ReleaseInfo?.Version;
+            _gameRelease = MegaCrit.Sts2.Core.Debug.ReleaseInfoManager.Instance.ReleaseInfo;
         }
         catch (Exception ex)
         {
-            GD.PrintErr($"[STS2 MCP] Failed to read game version: {ex.Message}");
+            GD.PrintErr($"[STS2 MCP] Failed to read game release metadata: {ex.Message}");
         }
-        return _gameVersion;
+        return _gameRelease;
+    }
+
+    private static void StampGameRelease(Dictionary<string, object?> state)
+    {
+        var release = GameRelease();
+        state["game_version"] = release?.Version;
+        if (release?.Commit is { Length: > 0 } commit)
+            state["game_commit"] = commit;
     }
 
     private static string? ConfigFilePath()
@@ -141,6 +149,7 @@ public static partial class McpMod
         {
             // Optional settings UI patches should not block the HTTP bridge itself.
             TryApplyHarmonyPatches();
+            TryInstallCombatReplayRecorder();
 
             LoadInstantModePreference();
 
@@ -194,7 +203,7 @@ public static partial class McpMod
         CheckLoadingHandleLeak();
 
         int processed = 0;
-        while (_mainThreadQueue.TryDequeue(out var action) && processed < 10)
+        while (processed < 10 && _mainThreadQueue.TryDequeue(out var action))
         {
             try { action(); }
             catch (Exception ex) { GD.PrintErr($"[STS2 MCP] Main thread action error: {ex}"); }
@@ -413,7 +422,7 @@ public static partial class McpMod
                 s["detail"] = detail;
                 if (fullDetail)
                     s["relic_bag_generation"] = RelicBagGeneration;
-                s["game_version"] = GameVersion();
+                StampGameRelease(s);
                 s["values"] = values;
                 return s;
             }));
@@ -524,7 +533,7 @@ public static partial class McpMod
             var stateTask = RunOnMainThread(() => WithCardValues(unpowered, () =>
             {
                 var s = BuildGameState();
-                s["game_version"] = GameVersion();
+                StampGameRelease(s);
                 s["values"] = values;
                 return s;
             }));

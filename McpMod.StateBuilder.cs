@@ -2977,10 +2977,15 @@ public static partial class McpMod
             return state;
         }
 
-        // Build shop inventory from the FakeMerchant model
-        var shopState = BuildFakeMerchantShopItems(fakeMerchant.Inventory);
-        var inventoryUi = fakeMerchantNode == null ? null : FindFirst<NMerchantInventory>(fakeMerchantNode);
-        shopState["inventory_open"] = inventoryUi?.IsOpen ?? false;
+        // The mutable event model also exposes its inventory before the UI is ready.
+        var inventory = fakeMerchantNode?.Inventory?.Inventory ?? fakeMerchant.Inventory;
+        var shopState = new Dictionary<string, object?>
+        {
+            ["items"] = inventory == null ? new List<Dictionary<string, object?>>() : BuildShopItems(inventory),
+            ["inventory_open"] = fakeMerchantNode?.Inventory?.IsOpen ?? false
+        };
+        if (inventory == null)
+            shopState["error"] = "Fake merchant inventory is not ready yet; retry in a moment.";
 
         // Proceed button
         if (fakeMerchantNode != null)
@@ -2994,46 +2999,6 @@ public static partial class McpMod
         }
 
         state["shop"] = shopState;
-        return state;
-    }
-
-    private static Dictionary<string, object?> BuildFakeMerchantShopItems(MerchantInventory? inventory)
-    {
-        var state = new Dictionary<string, object?>();
-
-        if (inventory == null)
-        {
-            state["items"] = new List<Dictionary<string, object?>>();
-            state["error"] = "Fake merchant inventory is not ready yet; retry in a moment.";
-            return state;
-        }
-
-        var items = new List<Dictionary<string, object?>>();
-        int index = 0;
-
-        // FakeMerchant only sells relics (no cards, potions, or card removal)
-        foreach (var entry in inventory.RelicEntries)
-        {
-            var item = new Dictionary<string, object?>
-            {
-                ["index"] = index,
-                ["category"] = "relic",
-                ["price"] = entry.Cost,
-                ["is_stocked"] = entry.IsStocked,
-                ["can_afford"] = entry.EnoughGold
-            };
-            if (entry.Model is { } relic)
-            {
-                item["relic_id"] = relic.Id.Entry;
-                item["relic_name"] = SafeGetText(() => relic.Title);
-                item["relic_description"] = SafeGetText(() => relic.DynamicDescription);
-                item["keywords"] = BuildHoverTips(relic.HoverTipsExcludingRelic);
-            }
-            items.Add(item);
-            index++;
-        }
-
-        state["items"] = items;
         return state;
     }
 
@@ -3076,118 +3041,94 @@ public static partial class McpMod
 
     private static Dictionary<string, object?> BuildShopState(MerchantRoom merchantRoom, RunState runState)
     {
-        var state = new Dictionary<string, object?>();
+        var merchantRoomUi = NMerchantRoom.Instance;
+        var state = new Dictionary<string, object?>
+        {
+            ["inventory_open"] = merchantRoomUi?.Inventory?.IsOpen ?? false,
+            ["can_proceed"] = merchantRoomUi?.ProceedButton?.IsEnabled ?? false
+        };
 
-        var inventory = merchantRoom.GetLocalInventory();
+        var inventory = GetMerchantInventory(merchantRoom);
         if (inventory == null)
         {
             state["items"] = new List<Dictionary<string, object?>>();
-            state["inventory_open"] = NMerchantRoom.Instance?.Inventory?.IsOpen ?? false;
-            state["can_proceed"] = NMerchantRoom.Instance?.ProceedButton?.IsEnabled ?? false;
             state["error"] =
                 "Shop inventory is not ready yet (null). Often happens right after entering the merchant from the map; retry in a moment.";
             return state;
         }
 
-        var items = new List<Dictionary<string, object?>>();
-        int index = 0;
-
-        // Cards
-        foreach (var entry in inventory.CardEntries)
+        if (IsBlitzShop(inventory))
         {
-            var item = new Dictionary<string, object?>
-            {
-                ["index"] = index,
-                ["category"] = "card",
-                ["price"] = entry.Cost,
-                ["is_stocked"] = entry.IsStocked,
-                ["can_afford"] = entry.EnoughGold,
-                ["on_sale"] = entry.IsOnSale
-            };
-            if (entry.CreationResult?.Card is { } card)
-            {
-                var cardInfo = BuildCardInfo(card);
-                item["card_id"] = cardInfo["id"];
-                item["card_name"] = cardInfo["name"];
-                item["card_type"] = cardInfo["type"];
-                item["card_cost"] = cardInfo["cost"];
-                item["card_star_cost"] = cardInfo["star_cost"];
-                item["card_rarity"] = cardInfo["rarity"];
-                item["card_description"] = cardInfo["description"];
-                item["keywords"] = cardInfo["keywords"];
-                item["is_upgraded"] = cardInfo["is_upgraded"];
-                item["enchantment"] = cardInfo["enchantment"];
-                item["enchantment_state"] = cardInfo["enchantment_state"];
-            }
-            items.Add(item);
-            index++;
+            state["items"] = new List<Dictionary<string, object?>>();
+            state["error"] = UnsupportedBlitzShop;
+            return state;
         }
 
-        // Relics
-        foreach (var entry in inventory.RelicEntries)
-        {
-            var item = new Dictionary<string, object?>
-            {
-                ["index"] = index,
-                ["category"] = "relic",
-                ["price"] = entry.Cost,
-                ["is_stocked"] = entry.IsStocked,
-                ["can_afford"] = entry.EnoughGold
-            };
-            if (entry.Model is { } relic)
-            {
-                item["relic_id"] = relic.Id.Entry;
-                item["relic_name"] = SafeGetText(() => relic.Title);
-                item["relic_description"] = SafeGetText(() => relic.DynamicDescription);
-                item["keywords"] = BuildHoverTips(relic.HoverTipsExcludingRelic);
-            }
-            items.Add(item);
-            index++;
-        }
-
-        // Potions
-        foreach (var entry in inventory.PotionEntries)
-        {
-            var item = new Dictionary<string, object?>
-            {
-                ["index"] = index,
-                ["category"] = "potion",
-                ["price"] = entry.Cost,
-                ["is_stocked"] = entry.IsStocked,
-                ["can_afford"] = entry.EnoughGold
-            };
-            if (entry.Model is { } potion)
-            {
-                item["potion_id"] = potion.Id.Entry;
-                item["potion_name"] = SafeGetText(() => potion.Title);
-                item["potion_description"] = SafeGetText(() => potion.DynamicDescription);
-                item["keywords"] = BuildHoverTips(potion.ExtraHoverTips);
-            }
-            items.Add(item);
-            index++;
-        }
-
-        // Card removal
-        if (inventory.CardRemovalEntry is { } removal)
-        {
-            items.Add(new Dictionary<string, object?>
-            {
-                ["index"] = index,
-                ["category"] = "card_removal",
-                ["price"] = removal.Cost,
-                ["is_stocked"] = removal.IsStocked,
-                ["can_afford"] = removal.EnoughGold
-            });
-        }
-
-        state["items"] = items;
-
-        var merchantRoomUi = NMerchantRoom.Instance;
-        state["inventory_open"] = merchantRoomUi?.Inventory?.IsOpen ?? false;
-        var proceedButton = merchantRoomUi?.ProceedButton;
-        state["can_proceed"] = proceedButton?.IsEnabled ?? false;
-
+        state["items"] = BuildShopItems(inventory);
         return state;
+    }
+
+    private static List<Dictionary<string, object?>> BuildShopItems(MerchantInventory inventory)
+    {
+        var items = new List<Dictionary<string, object?>>();
+        foreach (var entry in GetShopEntries(inventory))
+        {
+            var item = new Dictionary<string, object?>
+            {
+                ["index"] = items.Count,
+                ["price"] = entry.Cost,
+                ["is_stocked"] = entry.IsStocked,
+                ["can_afford"] = entry.EnoughGold
+            };
+            switch (entry)
+            {
+                case MerchantCardEntry cardEntry:
+                    item["category"] = "card";
+                    item["on_sale"] = cardEntry.IsOnSale;
+                    if (cardEntry.CreationResult?.Card is { } card)
+                    {
+                        var cardInfo = BuildCardInfo(card);
+                        item["card_id"] = cardInfo["id"];
+                        item["card_name"] = cardInfo["name"];
+                        item["card_type"] = cardInfo["type"];
+                        item["card_cost"] = cardInfo["cost"];
+                        item["card_star_cost"] = cardInfo["star_cost"];
+                        item["card_rarity"] = cardInfo["rarity"];
+                        item["card_description"] = cardInfo["description"];
+                        item["keywords"] = cardInfo["keywords"];
+                        item["is_upgraded"] = cardInfo["is_upgraded"];
+                        item["enchantment"] = cardInfo["enchantment"];
+                        item["enchantment_state"] = cardInfo["enchantment_state"];
+                    }
+                    break;
+                case MerchantRelicEntry relicEntry:
+                    item["category"] = "relic";
+                    if (relicEntry.Model is { } relic)
+                    {
+                        item["relic_id"] = relic.Id.Entry;
+                        item["relic_name"] = SafeGetText(() => relic.Title);
+                        item["relic_description"] = SafeGetText(() => relic.DynamicDescription);
+                        item["keywords"] = BuildHoverTips(relic.HoverTipsExcludingRelic);
+                    }
+                    break;
+                case MerchantPotionEntry potionEntry:
+                    item["category"] = "potion";
+                    if (potionEntry.Model is { } potion)
+                    {
+                        item["potion_id"] = potion.Id.Entry;
+                        item["potion_name"] = SafeGetText(() => potion.Title);
+                        item["potion_description"] = SafeGetText(() => potion.DynamicDescription);
+                        item["keywords"] = BuildHoverTips(potion.ExtraHoverTips);
+                    }
+                    break;
+                case MerchantCardRemovalEntry:
+                    item["category"] = "card_removal";
+                    break;
+            }
+            items.Add(item);
+        }
+
+        return items;
     }
 
     // The travelable next-node options read from the live map UI. Shared by
@@ -3643,105 +3584,39 @@ public static partial class McpMod
             state["prompt"] = prompt;
         }
 
-        // Cards in the grid (sorted by visual position - MoveToFront can reorder children)
-        var cardHolders = FindAllSortedByPosition<NGridCardHolder>(screen);
-        // Which cards the screen already holds selected. `select_card` TOGGLES a
-        // holder, so a client that cannot see this cannot converge on a
-        // multi-pick screen: re-sending a pick turns it back off. Every grid
-        // selection screen keeps its own private set; nothing public exposes it,
-        // which is why the game's own AutoSlay handler tracks a local list
-        // instead. Read it so a client can see its own progress.
         var selectedCards = SelectedCardModels(screen);
-        var cards = new List<Dictionary<string, object?>>();
-        int index = 0;
-        foreach (var holder in cardHolders)
+        var candidates = CardGridCandidates(screen, out var grid);
+        var preview = VisibleCardGridPreview(screen);
+        var cards = new List<Dictionary<string, object?>>(candidates?.Count ?? 0);
+        if (candidates != null)
         {
-            var card = holder.CardModel;
-            if (card == null) continue;
-
-            var cardInfo = BuildCardInfo(card);
-            cardInfo["index"] = index;
-            cardInfo["is_selected"] = selectedCards?.Contains(card) ?? false;
-            cards.Add(cardInfo);
-            index++;
+            for (int index = 0; index < candidates.Count; index++)
+            {
+                var card = candidates[index];
+                var cardInfo = BuildCardInfo(card);
+                cardInfo["index"] = index;
+                cardInfo["is_selected"] = selectedCards?.Contains(card) ?? false;
+                cards.Add(cardInfo);
+            }
         }
+
         state["cards"] = cards;
+        state["can_select"] = candidates is { Count: > 0 } && preview == null && IsNodeVisible(grid)
+            && CardSelectionClick != null;
         if (selectedCards != null)
             state["selected_count"] = selectedCards.Count;
         AddCardSelectionContext(state);
 
-        // Preview container showing? (selection complete, awaiting confirm)
-        // Upgrade screens use UpgradeSinglePreviewContainer / UpgradeMultiPreviewContainer
-        // NDeckEnchantSelectScreen names its own pair `%Enchant*PreviewContainer`
-        // (`_enchantSinglePreviewContainer` / `_enchantMultiPreviewContainer`),
-        // so a build that looked only for the Upgrade and generic names reported
-        // `preview_showing: false` on every enchant screen - and with it the
-        // preview's Confirm and Cancel buttons, which live inside that container.
-        var previewSingle = screen.GetNodeOrNull<Godot.Control>("%UpgradeSinglePreviewContainer")
-                            ?? screen.GetNodeOrNull<Godot.Control>("%EnchantSinglePreviewContainer");
-        var previewMulti = screen.GetNodeOrNull<Godot.Control>("%UpgradeMultiPreviewContainer")
-                           ?? screen.GetNodeOrNull<Godot.Control>("%EnchantMultiPreviewContainer");
-        var previewGeneric = screen.GetNodeOrNull<Godot.Control>("%PreviewContainer");
-        bool previewShowing = (previewSingle?.Visible ?? false)
-                            || (previewMulti?.Visible ?? false)
-                            || (previewGeneric?.Visible ?? false);
-        state["preview_showing"] = previewShowing;
-        if (previewShowing)
+        state["preview_showing"] = preview != null;
+        if (preview != null)
         {
             var previewCards = new List<Dictionary<string, object?>>();
-            AddPreviewCardsFromContainer(previewSingle, previewCards);
-            AddPreviewCardsFromContainer(previewMulti, previewCards);
-            AddPreviewCardsFromContainer(previewGeneric, previewCards);
+            AddPreviewCardsFromContainer(preview, previewCards);
             state["preview_cards"] = previewCards;
         }
 
-        // Button states - when a preview is open, cancel goes through the
-        // preview container's Cancel / PreviewCancel button (same path as
-        // the action handler), not the top-level %Close button.
-        bool canCancel = false;
-        if (previewShowing)
-        {
-            foreach (var container in new[] { previewSingle, previewMulti, previewGeneric })
-            {
-                if (container?.Visible == true)
-                {
-                    var cancelBtn = container.GetNodeOrNull<NBackButton>("Cancel")
-                                    ?? container.GetNodeOrNull<NBackButton>("%PreviewCancel");
-                    if (cancelBtn?.IsEnabled == true) { canCancel = true; break; }
-                }
-            }
-        }
-        if (!canCancel)
-        {
-            var closeButton = screen.GetNodeOrNull<NBackButton>("%Close");
-            canCancel = closeButton?.IsEnabled ?? false;
-        }
-        state["can_cancel"] = canCancel;
-
-        // Confirm button - search all preview containers and main screen
-        bool canConfirm = false;
-        foreach (var container in new[] { previewSingle, previewMulti, previewGeneric })
-        {
-            if (container?.Visible == true)
-            {
-                var confirm = container.GetNodeOrNull<NConfirmButton>("Confirm")
-                              ?? container.GetNodeOrNull<NConfirmButton>("%PreviewConfirm");
-                if (confirm?.IsEnabled == true) { canConfirm = true; break; }
-            }
-        }
-        if (!canConfirm)
-        {
-            var mainConfirm = screen.GetNodeOrNull<NConfirmButton>("Confirm")
-                              ?? screen.GetNodeOrNull<NConfirmButton>("%Confirm");
-            if (mainConfirm?.IsEnabled == true) canConfirm = true;
-        }
-        // Fallback: search entire screen tree for any enabled confirm button
-        // (covers subclasses like NDeckEnchantSelectScreen)
-        if (!canConfirm)
-        {
-            canConfirm = FindAll<NConfirmButton>(screen).Any(b => b.IsEnabled && b.IsVisibleInTree());
-        }
-        state["can_confirm"] = canConfirm;
+        state["can_cancel"] = CardGridCancelButton(screen, preview) != null;
+        state["can_confirm"] = CardGridConfirmButton(screen, preview) != null;
 
         return state;
     }

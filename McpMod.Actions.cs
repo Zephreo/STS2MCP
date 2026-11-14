@@ -11,7 +11,6 @@ using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Relics;
 using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Nodes.Screens.TreasureRoomRelic;
-using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Models.Events;
 using MegaCrit.Sts2.Core.Nodes.Events;
 using MegaCrit.Sts2.Core.Nodes.Events.Custom;
@@ -25,13 +24,13 @@ using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Combat;
-using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Potions;
 using MegaCrit.Sts2.Core.GameActions;
+using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using MegaCrit.Sts2.Core.Nodes.Screens.CustomRun;
@@ -199,7 +198,15 @@ public static partial class McpMod
         if (hand != null && (hand.InCardPlay || hand.CurrentMode != NPlayerHand.Mode.Play))
             return Error("Cannot end turn while a card is being played or hand is in selection mode");
 
-        PlayerCmd.EndTurn(player, canBackOut: false);
+        if (CombatManager.Instance.IsPlayerReadyToEndTurn(player))
+            return Error("Turn is already ending");
+        if (player.PlayerCombatState is not { } playerCombat)
+            return Error("No player combat state");
+
+        // Use the same action as NEndTurnButton. The native replay records the
+        // queue input and turn number, which a direct PlayerCmd call bypasses.
+        RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(
+            new EndPlayerTurnAction(player, playerCombat.TurnNumber));
 
         return new Dictionary<string, object?>
         {
@@ -337,7 +344,10 @@ public static partial class McpMod
             return Error($"No potion in slot {slot}");
 
         string potionName = SafeGetText(() => potion.Title) ?? "unknown";
-        _ = PotionCmd.Discard(potion);
+        // The game's potion popup uses this action in and out of combat. A
+        // direct PotionCmd call leaves no replay input for an in-combat discard.
+        RunManager.Instance.ActionQueueSynchronizer.RequestEnqueue(
+            new DiscardPotionGameAction(player, (uint)slot, CombatManager.Instance.IsInProgress));
 
         return new Dictionary<string, object?>
         {
@@ -466,14 +476,19 @@ public static partial class McpMod
         if (player.RunState.CurrentRoom is MerchantRoom)
         {
             var merchantRoom = NMerchantRoom.Instance;
-            if (merchantRoom?.Inventory == null)
+            if (merchantRoom?.Inventory?.Inventory is not { } inventory)
                 return Error("Shop inventory UI is not ready yet; wait a moment and retry");
+            if (IsBlitzShop(inventory))
+                return Error(UnsupportedBlitzShop);
             if (merchantRoom.Inventory.IsOpen)
                 return new Dictionary<string, object?>
                 {
                     ["status"] = "ok",
                     ["message"] = "Shop inventory is already open"
                 };
+
+            if (!IsControlVisibleOrActionable(merchantRoom.MerchantButton))
+                return Error("Shop inventory cannot be opened right now");
 
             merchantRoom.OpenInventory();
             return new Dictionary<string, object?>
@@ -492,7 +507,7 @@ public static partial class McpMod
 
             var eventUi = NEventRoom.Instance;
             var fakeMerchantNode = eventUi == null ? null : FindFirst<NFakeMerchant>(eventUi);
-            var inventoryUi = fakeMerchantNode == null ? null : FindFirst<NMerchantInventory>(fakeMerchantNode);
+            var inventoryUi = fakeMerchantNode?.Inventory;
             if (fakeMerchantNode == null || inventoryUi == null)
                 return Error("Fake merchant inventory UI is not ready yet; wait a moment and retry");
             if (inventoryUi.IsOpen)
@@ -503,10 +518,10 @@ public static partial class McpMod
                 };
 
             var button = fakeMerchantNode.MerchantButton;
-            if (button == null || !button.Visible || !button.IsEnabled)
+            if (!IsControlVisibleOrActionable(button))
                 return Error("Fake merchant inventory cannot be opened right now");
 
-            button.ForceClick();
+            button!.ForceClick();
             return new Dictionary<string, object?>
             {
                 ["status"] = "ok",
@@ -519,33 +534,35 @@ public static partial class McpMod
 
     private static Dictionary<string, object?> ExecuteShopPurchase(Player player, Dictionary<string, JsonElement> data)
     {
-        MerchantInventory? inventory = null;
+        NMerchantInventory? inventoryUi;
 
-        if (player.RunState.CurrentRoom is MerchantRoom merchantRoom)
+        if (player.RunState.CurrentRoom is MerchantRoom)
         {
-            var merchUI = NMerchantRoom.Instance;
-            if (merchUI?.Inventory?.IsOpen != true)
+            inventoryUi = NMerchantRoom.Instance?.Inventory;
+            if (IsBlitzShop(inventoryUi?.Inventory))
+                return Error(UnsupportedBlitzShop);
+            if (inventoryUi?.IsOpen != true)
                 return Error("Shop inventory is closed. Use shop_open before purchasing.");
-            // v0.107 split the merchant into per-player inventories; take the local one.
-            inventory = merchantRoom.GetLocalInventory();
         }
         else if (player.RunState.CurrentRoom is EventRoom eventRoom
                  && eventRoom.CanonicalEvent is FakeMerchant
                  && (eventRoom.LocalMutableEvent ?? eventRoom.CanonicalEvent) is FakeMerchant fakeMerchant)
         {
+            if (fakeMerchant.StartedFight)
+                return Error("The fake merchant is no longer available");
+
             var uiRoom = NEventRoom.Instance;
             var fmNode = uiRoom == null ? null : FindFirst<NFakeMerchant>(uiRoom);
-            var inventoryUI = fmNode == null ? null : FindFirst<NMerchantInventory>(fmNode);
-            if (inventoryUI?.IsOpen != true)
+            inventoryUi = fmNode?.Inventory;
+            if (inventoryUi?.IsOpen != true)
                 return Error("Fake merchant inventory is closed. Use shop_open before purchasing.");
-            inventory = fakeMerchant.Inventory;
         }
         else
         {
             return Error("Not in a shop");
         }
 
-        if (inventory == null)
+        if (inventoryUi.Inventory is not { } inventory)
             return Error("Shop inventory not ready yet; wait a moment and retry");
 
         if (!data.TryGetValue("index", out var indexElem))
@@ -553,7 +570,7 @@ public static partial class McpMod
 
         int index = indexElem.GetInt32();
 
-        var allEntries = inventory.AllEntries.ToList();
+        var allEntries = GetShopEntries(inventory).ToList();
         if (index < 0 || index >= allEntries.Count)
             return Error($"Shop item index {index} out of range ({allEntries.Count} items)");
 
@@ -563,13 +580,27 @@ public static partial class McpMod
         if (!entry.EnoughGold)
             return Error($"Not enough gold (need {entry.Cost}, have {player.Gold})");
 
-        // Fire-and-forget purchase (same path as AutoSlay)
-        _ = entry.OnTryPurchaseWrapper(inventory);
+        var price = entry.Cost;
+        // A purchase may wait for a later card-selection action.
+        var purchase = StartMerchantPurchase(inventory, entry);
+        if (purchase == null)
+            return Error("Shop purchase is unavailable");
+        if (purchase.IsCompleted)
+        {
+            // This never blocks and lets the normal HTTP handler report a
+            // synchronous game error or cancellation before accepting the action.
+            if (!purchase.GetAwaiter().GetResult())
+                return Error("Shop purchase did not start");
+        }
+        else
+        {
+            _ = TaskHelper.RunSafely(purchase);
+        }
 
         return new Dictionary<string, object?>
         {
             ["status"] = "ok",
-            ["message"] = $"Purchasing item for {entry.Cost} gold"
+            ["message"] = $"Purchasing item for {price} gold"
         };
     }
 
@@ -724,17 +755,9 @@ public static partial class McpMod
         // Try merchant - close inventory first if open, then proceed
         if (NMerchantRoom.Instance is { } merchRoom)
         {
-            if (merchRoom.Inventory?.IsOpen == true)
-            {
-                var backBtn = FindFirst<NBackButton>(merchRoom);
-                if (backBtn is { IsEnabled: true })
-                    backBtn.ForceClick();
-            }
-            if (merchRoom.ProceedButton.IsEnabled)
-            {
-                merchRoom.ProceedButton.ForceClick();
-                return new Dictionary<string, object?> { ["status"] = "ok", ["message"] = "Proceeding from shop" };
-            }
+            var result = TryProceedFromShop(merchRoom.Inventory, merchRoom.ProceedButton, "shop");
+            if (result != null)
+                return result;
         }
 
         // Try fake merchant - close inventory first if open, then proceed
@@ -743,19 +766,9 @@ public static partial class McpMod
             var fmNode = FindFirst<NFakeMerchant>(evtRoom);
             if (fmNode != null)
             {
-                var fmInventory = FindFirst<NMerchantInventory>(fmNode);
-                if (fmInventory is { IsOpen: true })
-                {
-                    var backBtn = FindFirst<NBackButton>(fmNode);
-                    if (backBtn is { IsEnabled: true })
-                        backBtn.ForceClick();
-                }
-                var proceedBtn = FindFirst<NProceedButton>(fmNode);
-                if (proceedBtn is { IsEnabled: true })
-                {
-                    proceedBtn.ForceClick();
-                    return new Dictionary<string, object?> { ["status"] = "ok", ["message"] = "Proceeding from fake merchant" };
-                }
+                var result = TryProceedFromShop(fmNode.Inventory, FindFirst<NProceedButton>(fmNode), "fake merchant");
+                if (result != null)
+                    return result;
             }
         }
 
@@ -781,25 +794,8 @@ public static partial class McpMod
         int index = indexElem.GetInt32();
 
         if (overlay is NCardGridSelectionScreen gridScreen)
-        {
-            var grid = FindFirst<NCardGrid>(gridScreen);
-            if (grid == null)
-                return Error("Card grid not found in selection screen");
+            return ExecuteSelectGridCard(gridScreen, index);
 
-            var holders = FindAllSortedByPosition<NGridCardHolder>(gridScreen);
-            if (index < 0 || index >= holders.Count)
-                return Error($"Card index {index} out of range ({holders.Count} cards available)");
-
-            var holder = holders[index];
-            string cardName = SafeGetText(() => holder.CardModel?.Title) ?? "unknown";
-            grid.EmitSignal(NCardGrid.SignalName.HolderPressed, holder);
-
-            return new Dictionary<string, object?>
-            {
-                ["status"] = "ok",
-                ["message"] = $"Toggling card selection: {cardName}"
-            };
-        }
         else if (overlay is NChooseACardSelectionScreen chooseScreen)
         {
             var holders = FindAllSortedByPosition<NGridCardHolder>(chooseScreen);
@@ -836,58 +832,17 @@ public static partial class McpMod
         if (overlay is not NCardGridSelectionScreen screen)
             return Error("No card selection screen is open");
 
-        // Check all preview containers (upgrade uses UpgradeSinglePreviewContainer / UpgradeMultiPreviewContainer,
-        // NDeckCardSelectScreen uses PreviewContainer with %PreviewConfirm)
-        foreach (var containerName in new[] { "%UpgradeSinglePreviewContainer", "%UpgradeMultiPreviewContainer", "%PreviewContainer" })
-        {
-            var container = screen.GetNodeOrNull<Godot.Control>(containerName);
-            if (container?.Visible == true)
-            {
-                var confirm = container.GetNodeOrNull<NConfirmButton>("Confirm")
-                              ?? container.GetNodeOrNull<NConfirmButton>("%PreviewConfirm");
-                if (confirm is { IsEnabled: true })
-                {
-                    confirm.ForceClick();
-                    return new Dictionary<string, object?>
-                    {
-                        ["status"] = "ok",
-                        ["message"] = "Confirming selection from preview"
-                    };
-                }
-            }
-        }
+        var preview = VisibleCardGridPreview(screen);
+        var confirm = CardGridConfirmButton(screen, preview);
+        if (confirm == null)
+            return Error("No confirm button is currently enabled");
 
-        // Try main confirm button
-        var mainConfirm = screen.GetNodeOrNull<NConfirmButton>("Confirm")
-                          ?? screen.GetNodeOrNull<NConfirmButton>("%Confirm");
-        if (mainConfirm is { IsEnabled: true })
+        confirm.ForceClick();
+        return new Dictionary<string, object?>
         {
-            mainConfirm.ForceClick();
-            return new Dictionary<string, object?>
-            {
-                ["status"] = "ok",
-                ["message"] = "Confirming selection"
-            };
-        }
-
-        // Fallback: find ANY enabled NConfirmButton in the screen tree.
-        // Covers NCardGridSelectionScreen subclasses (like NDeckEnchantSelectScreen)
-        // whose confirm button isn't in any of the known container paths above.
-        var allConfirmButtons = FindAll<NConfirmButton>(screen);
-        foreach (var btn in allConfirmButtons)
-        {
-            if (btn.IsEnabled && btn.IsVisibleInTree())
-            {
-                btn.ForceClick();
-                return new Dictionary<string, object?>
-                {
-                    ["status"] = "ok",
-                    ["message"] = "Confirming selection"
-                };
-            }
-        }
-
-        return Error("No confirm button is currently enabled - select more cards first");
+            ["status"] = "ok",
+            ["message"] = preview == null ? "Confirming selection" : "Confirming selection from preview"
+        };
     }
 
     private static Dictionary<string, object?> ExecuteCancelSelection()
@@ -913,39 +868,19 @@ public static partial class McpMod
         if (overlay is not NCardGridSelectionScreen screen)
             return Error("No card selection screen is open");
 
-        // If preview is showing, cancel back to selection
-        foreach (var containerName in new[] { "%UpgradeSinglePreviewContainer", "%UpgradeMultiPreviewContainer", "%PreviewContainer" })
-        {
-            var container = screen.GetNodeOrNull<Godot.Control>(containerName);
-            if (container?.Visible == true)
-            {
-                var cancelBtn = container.GetNodeOrNull<NBackButton>("Cancel")
-                                ?? container.GetNodeOrNull<NBackButton>("%PreviewCancel");
-                if (cancelBtn is { IsEnabled: true })
-                {
-                    cancelBtn.ForceClick();
-                    return new Dictionary<string, object?>
-                    {
-                        ["status"] = "ok",
-                        ["message"] = "Cancelling preview - returning to card selection"
-                    };
-                }
-            }
-        }
+        var preview = VisibleCardGridPreview(screen);
+        var cancel = CardGridCancelButton(screen, preview);
+        if (cancel == null)
+            return Error("No cancel/close button is currently enabled - selection may be mandatory");
 
-        // Close the screen entirely
-        var closeButton = screen.GetNodeOrNull<NBackButton>("%Close");
-        if (closeButton is { IsEnabled: true })
+        cancel.ForceClick();
+        return new Dictionary<string, object?>
         {
-            closeButton.ForceClick();
-            return new Dictionary<string, object?>
-            {
-                ["status"] = "ok",
-                ["message"] = "Closing card selection screen"
-            };
-        }
-
-        return Error("No cancel/close button is currently enabled - selection may be mandatory");
+            ["status"] = "ok",
+            ["message"] = preview != null
+                ? "Cancelling preview - returning to card selection"
+                : "Closing card selection screen"
+        };
     }
 
     private static Dictionary<string, object?> ExecuteSelectBundle(Dictionary<string, JsonElement> data)

@@ -144,6 +144,25 @@ out/STS2_MCP/STS2_MCP.dll           ->  <game_install>/mods/STS2_MCP.dll
 mod_manifest.json                   ->  <game_install>/mods/STS2_MCP.json
 ```
 
+### Mainline and public beta
+
+The mod selects the merchant purchase API from the installed game assembly.
+Mainline uses the merchant entry wrapper. Public beta v0.113.0 uses the
+game's synchronized purchase API, including purchases that wait on a card
+selection. The standard and Fake Merchant action schemas are shared.
+
+Build against each branch's game assemblies when checking compatibility.
+The game binding test checks version-sensitive members in both assemblies
+without launching the game.
+
+```powershell
+dotnet run --project tests/GameSurface -- "<mainline path>/sts2.dll" "<public beta path>/sts2.dll"
+```
+
+Set `STS2_MCP_RECORD_COMBAT_REPLAYS=1` in the game's environment before
+launch to archive native combat replay files for divergence debugging.
+See [combat replay recording](docs/combat-replays.md).
+
 ### Build instructions for macOS
 
 Install dotnet to compile the mod:

@@ -76,12 +76,12 @@ there. The unpowered path sets the values explicitly before rendering.
 
 ### Common Top-Level Fields
 
-Every response (including `menu`) carries the game's own release version:
+State responses, including `menu`, carry the game's version and commit when available in `release_info.json`.
 
 ```jsonc
 {
-  "game_version": "0.108.2" // From the game's release_info.json; omitted when the
-                            // build ships without one
+  "game_version": "v0.113.0",
+  "game_commit": "16ac0fe3"
 }
 ```
 
@@ -1810,6 +1810,9 @@ Choose a rest site option (rest, smith, etc.).
 Open a regular or fake merchant inventory. Game-state queries do not open it
 automatically.
 
+Blitz merchant choices use a separate game mechanic and require manual
+interaction. The shop state reports this in `error`.
+
 ```json
 { "action": "shop_open" }
 ```
@@ -1899,10 +1902,10 @@ Select a card in a card selection overlay.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `index` | int | Yes | 0-based card index in the grid |
+| `index` | int | Yes | 0-based index in the current `card_select.cards` list |
 
 **Behavior varies by screen type:**
-- Grid screens (transform, upgrade, select): toggles selection. When enough cards are selected, a preview may appear.
+- Grid screens (transform, upgrade, enchant, select): toggles selection. The list includes off-screen cards in grid order. When enough cards are selected, a preview may appear. Use `confirm_selection` or `cancel_selection` while the preview is open.
 - Choose-a-card screens (potions, effects): picks the card immediately.
 
 ### `confirm_selection`
@@ -1913,7 +1916,7 @@ Confirm card selection (grid screens only).
 { "action": "confirm_selection" }
 ```
 
-Checks preview containers first, then main confirm button. Not needed for choose-a-card screens.
+Confirms the visible preview when one is open. Otherwise, presses the enabled main confirm button, which may open a preview. Read the next state and confirm the preview if it opens. Choose-a-card screens complete on selection.
 
 ### `cancel_selection`
 
