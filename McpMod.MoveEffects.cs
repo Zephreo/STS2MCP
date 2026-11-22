@@ -1404,6 +1404,13 @@ public static partial class McpMod
 
     private static object? InvokeGetter(MethodInfo getter, object? receiver)
     {
+        // A getter returning a scene node is never an amount, and evaluating
+        // one reaches the engine: v0.111's `Crusher.Background` reads
+        // `NBestiary.Instance`, whose static constructor builds Godot
+        // StringNames, and with no engine in the offline probe that is an
+        // access violation no catch can stop.
+        if (typeof(Godot.GodotObject).IsAssignableFrom(getter.ReturnType))
+            return null;
         try
         {
             if (getter.IsStatic || receiver != null)
