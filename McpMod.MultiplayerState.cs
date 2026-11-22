@@ -23,6 +23,7 @@ using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Nodes.Screens.Map;
 using MegaCrit.Sts2.Core.Nodes.Screens.Overlays;
 using MegaCrit.Sts2.Core.Nodes.Screens.TreasureRoomRelic;
+using MegaCrit.Sts2.Core.Platform;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Runs;
 
@@ -299,7 +300,7 @@ public static partial class McpMod
         // Only the top-level roster follows `detail=full`. Room-local `players`
         // arrays remain compact summaries so a response never duplicates every
         // teammate's master deck, relics, and potions.
-        result["players"] = BuildAllPlayersState(runState, fullDetail);
+        result["players"] = BuildAllPlayersState(runState, fullDetail, includePlatformNames: true);
 
         // Always include full local player data (relics, potions, deck, etc.) on every screen,
         // matching singleplayer behavior from BuildGameState()
@@ -722,7 +723,8 @@ public static partial class McpMod
         return state;
     }
 
-    private static List<Dictionary<string, object?>> BuildAllPlayersState(RunState runState, bool fullDetail = false)
+    private static List<Dictionary<string, object?>> BuildAllPlayersState(
+        RunState runState, bool fullDetail = false, bool includePlatformNames = false)
     {
         bool inCombat = CombatManager.Instance.IsInProgress;
         var players = new List<Dictionary<string, object?>>();
@@ -744,6 +746,12 @@ public static partial class McpMod
                 ["gold"] = player.Gold,
                 ["is_alive"] = player.Creature.IsAlive
             };
+
+            if (includePlatformNames)
+            {
+                entry["platform_name"] = SafeGetText(() =>
+                    PlatformUtil.GetPlayerNameRaw(RunManager.Instance.NetService.Platform, player.NetId));
+            }
 
             // Each player rolls their own rewards/shops/transformations off a
             // slot-seeded PlayerRngSet. See McpMod.RngStreams.cs.
