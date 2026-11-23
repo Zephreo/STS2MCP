@@ -516,24 +516,28 @@ public static partial class McpMod
                 // The scan reads neither half of this move. Its Block amount is
                 // `CreatureCmd.GainBlock(base.Creature, BootUpBlock, Move, null)`
                 // and its buff is
-                // `PowerCmd.Apply<StrengthPower>(.., BootUpStrGain * (2 - StockAmount), ..)`
-                // - arithmetic over live monster state, which the amount tracker
+                // `PowerCmd.Apply<StrengthPower>(.., BootUpStrGain * RespawnCount, ..)`
+                // (v0.111; `BootUpStrGain * (2 - StockAmount)` before) -
+                // arithmetic over live monster state, which the amount tracker
                 // reports as null by design. So the move exported nothing at all,
                 // and every consumer saw an Axebot that telegraphed Defend and
                 // Buff and then did neither: seven live divergences, each missing
                 // exactly 10 Block and 3 or 6 Strength.
                 //
-                // Both inputs are ordinary int design props, read the same way
-                // `model_stats` already reads them. `StockAmount` is fixed for a
-                // creature's lifetime - `StockPower.AfterDeath` gives the
-                // REPLACEMENT `base.Amount - 1` - so the multiplier is 1 for the
-                // encounter's Axebot and 2 for the one that takes its place.
+                // Every input is an ordinary int design prop, read the same way
+                // `model_stats` already reads them. `RespawnCount` is
+                // `2 - StockAmount`, and `StockAmount` is fixed for a creature's
+                // lifetime - `StockPower.AfterDeath` gives the REPLACEMENT
+                // `base.Amount - 1` - so the multiplier is 1 for the first
+                // replacement and 2 for the one that replaces it. A build without
+                // the getter derives it from `StockAmount` exactly as it did.
                 int? bootBlock = ReadMonsterInt(monster, "BootUpBlock");
                 if (bootBlock != null)
                     fx["block"] = bootBlock;
                 int? strengthGain = ReadMonsterInt(monster, "BootUpStrGain");
-                int? stock = ReadMonsterInt(monster, "StockAmount");
-                if (strengthGain != null && stock != null)
+                int? respawns = ReadMonsterInt(monster, "RespawnCount")
+                    ?? (ReadMonsterInt(monster, "StockAmount") is int stock ? 2 - stock : (int?)null);
+                if (strengthGain != null && respawns != null)
                 {
                     fx["applies"] = new List<Dictionary<string, object?>>
                     {
@@ -541,7 +545,7 @@ public static partial class McpMod
                         {
                             ["power"] = "StrengthPower",
                             ["target"] = "self",
-                            ["amount"] = strengthGain.Value * (2 - stock.Value),
+                            ["amount"] = strengthGain.Value * respawns.Value,
                         },
                     };
                 }
@@ -551,7 +555,10 @@ public static partial class McpMod
             case ("Entomancer", "PHEROMONE_SPIT_MOVE"):
                 // A linear scan sees both arms. The source chooses one from the
                 // live Personal Hive amount, so discard those unconditional
-                // entries and export the branch itself.
+                // entries and export the branch itself. v0.111 reads the hive
+                // with `FirstOrDefault` and sends a missing one down the `else`
+                // arm; no fight reaches that, since `AfterAddedToRoom` applies
+                // the hive and nothing in the game removes it.
                 fx.Remove("applies");
                 fx["conditional_applies"] = new Dictionary<string, object?>
                 {
