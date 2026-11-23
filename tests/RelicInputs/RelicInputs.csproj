@@ -10,5 +10,8 @@
     <Compile Include="../../McpMod.RelicInputs.cs" Link="McpMod.RelicInputs.cs" />
     <Reference Include="sts2"><HintPath>$(STS2GameDataDir)/sts2.dll</HintPath></Reference>
     <Reference Include="GodotSharp"><HintPath>$(STS2GameDataDir)/GodotSharp.dll</HintPath></Reference>
+    <!-- v0.111 sts2.dll has a [ModuleInitializer] (SentryAutoInit) that loads Sentry.Godot: without these the host dies before Main. -->
+    <Reference Include="Sentry"><HintPath>$(STS2GameDataDir)/Sentry.dll</HintPath><Private>true</Private></Reference>
+    <Reference Include="Sentry.Godot"><HintPath>$(STS2GameDataDir)/Sentry.Godot.dll</HintPath><Private>true</Private></Reference>
   </ItemGroup>
 </Project>

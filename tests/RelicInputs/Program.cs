@@ -6,7 +6,7 @@ using MegaCrit.Sts2.Core.Models.Cards;
 using MegaCrit.Sts2.Core.Models.Relics;
 using STS2_MCP;
 
-const string expectedHash = "A1F9E653F1E28E4076558FEE1E60D218619CB7E057B887C6417F62C62C6D7A52";
+const string expectedHash = "3FB1FA1BF0249087B706A5D0F062A60579E2F5B08DF4EE477DDD6F2607F654D5";
 if (Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(typeof(RelicModel).Assembly.Location))) != expectedHash)
     throw new InvalidOperationException("Use the repository-matching game assembly.");
 typeof(ModManager).GetField("<State>k__BackingField", BindingFlags.NonPublic | BindingFlags.Static)!
