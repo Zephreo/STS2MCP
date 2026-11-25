@@ -430,6 +430,10 @@ public static partial class McpMod
             return result;
         }
 
+        // A map opened over a selection the run is waiting on hides that selection
+        // (v0.111 NOverlayStack.Push); close it first so what follows sees the screen.
+        CloseStrayMapOverPendingSelection();
+
         // Overlays can appear on top of any room (events, rest sites, combat).
         // Rewards/card-reward overlays defer to the map - they may linger on the
         // overlay stack while the map opens after the player clicks proceed.

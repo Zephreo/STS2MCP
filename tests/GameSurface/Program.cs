@@ -253,6 +253,18 @@ static bool CheckGameSurface(string path, string branch, bool publicBeta)
             Require(core + "Multiplayer.Game", "NetLoadingHandle", "Dispose", 0);
         }
 
+        // Stale-proceed guards in McpMod.StrayMapGuard.cs: every handler that opens the map from a
+        // room's or overlay's Proceed. A rename leaves that guard silently unapplied.
+        void CheckStaleProceedGuards()
+        {
+            Require(core + "Nodes.Rooms", "NRestSiteRoom", "OnProceedButtonReleased", 1);
+            Require(core + "Nodes.Rooms", "NTreasureRoom", "OnProceedButtonReleased", 1);
+            Require(core + "Nodes.Rooms", "NMerchantRoom", "HideScreen", 1);
+            Require(core + "Nodes.Rooms", "NEventRoom", "Proceed", 0);
+            Require(core + "Nodes.Events.Custom", "NFakeMerchant", "HideScreen", 1);
+            Require(core + "Nodes.Screens", "NRewardsScreen", "OnProceedButtonPressed", 1);
+        }
+
         CheckMerchant();
         CheckCardSelectionScreens();
         CheckRewardScreens();
@@ -266,6 +278,7 @@ static bool CheckGameSurface(string path, string branch, bool publicBeta)
         CheckStaticFieldBindings();
         CheckCardExports();
         CheckPatchTargets();
+        CheckStaleProceedGuards();
 
         if (missing.Count == 0)
         {
