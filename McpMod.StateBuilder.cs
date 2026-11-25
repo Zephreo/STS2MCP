@@ -514,6 +514,11 @@ public static partial class McpMod
             result["game_over"] = new Dictionary<string, object?>
             {
                 ["message"] = "Run ended.",
+                // The screen's own verdict (NGameOverScreen._Ready): the run's
+                // history, else whether the run ended in the victory room where
+                // the player meets The Architect. A won run reaches this screen
+                // too, so a client cannot read "game over" as "dead".
+                ["victory"] = RunManager.Instance.History?.Win ?? runState.CurrentRoom?.IsVictoryRoom ?? false,
                 ["options"] = new List<string> { "main_menu" }
             };
         }
