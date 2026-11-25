@@ -1563,6 +1563,11 @@ public static partial class McpMod
             return battle;
         }
 
+        // The combat room's own type (monster, elite, boss), spelled like the combat
+        // state_type. A selection overlay opened mid-fight reports its own state_type
+        // (card_select, hand_select), and room-dependent relics such as Booming
+        // Conch still need to know which kind of fight this is.
+        battle["room_type"] = combatRoom.RoomType.ToString().ToLower();
         var localPlayer = LocalContext.GetMe(runState);
         battle["special_card_rewards"] = localPlayer != null && combatRoom.ExtraRewards.TryGetValue(localPlayer, out var extraRewards)
             ? extraRewards.OfType<SpecialCardReward>().Select(BuildSpecialCardReward).ToList()
