@@ -152,11 +152,12 @@ game's synchronized purchase API, including purchases that wait on a card
 selection. The standard and Fake Merchant action schemas are shared.
 
 Build against each branch's game assemblies when checking compatibility.
-The game binding test checks version-sensitive members in both assemblies
-without launching the game.
+The game binding test checks the members the mod binds by name (private
+fields, Harmony targets, reflected types) without launching the game. The
+public beta assembly is optional; give it to check the beta as well.
 
 ```powershell
-dotnet run --project tests/GameSurface -- "<mainline path>/sts2.dll" "<public beta path>/sts2.dll"
+dotnet run --project tests/GameSurface -- "<mainline path>/sts2.dll" ["<public beta path>/sts2.dll"]
 ```
 
 Set `STS2_MCP_RECORD_COMBAT_REPLAYS=1` in the game's environment before

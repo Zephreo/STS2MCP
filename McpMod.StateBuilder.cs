@@ -2388,6 +2388,12 @@ public static partial class McpMod
         }
         if (card is Guilty guilty)
             info["combats_seen"] = guilty.CombatsSeen;
+        // v0.111's Dowsing (the Quest card Dowsing Rod adds) counts the "?" rooms
+        // it has been carried into in a saved `RoomsEntered`, and transforms into
+        // Abundance at five. Nothing on the card's face carries the count exactly
+        // (the Rooms var is clamped for display), so the route reads it here.
+        if (card is Dowsing dowsing)
+            info["rooms_entered"] = dowsing.RoomsEntered;
         // The multiplayer synchronizer already assigns every mutable combat
         // card a stable 16-bit identity. Export the same identity so an MCTS
         // selection can distinguish physical copies with equal card IDs.

@@ -156,6 +156,8 @@ Card objects include `deck_card_index`: the current zero-based master-deck index
 
 Guilty card objects include `combats_seen`, its saved completed-fight counter (normally 0 through 4). `AfterCombatEnd` increments this field only for the master card in the Deck pile, removing it at 5. Combat copies retain their own saved value. The description shows `5 - combats_seen`, with singular `combat` at one remaining fight.
 
+Dowsing card objects include `rooms_entered`, its saved `RoomsEntered` counter (normally 0 through 4). `BeforeRoomEntered` increments it only for the copy in the Deck pile, and only on a room's first entry at an Unknown (`?`) map point; at 5 it completes the quest and transforms into Abundance. The description's Rooms value is display-only, so read this field for the exact count.
+
 A `monster` / `elite` / `boss` state carries `battle` only while the fight is
 live. `combat_starting: true` (no `battle`) means the room is entered but the
 fight has not started yet — poll, don't act. `"Combat ended. Waiting for
