@@ -493,6 +493,20 @@ public static partial class McpMod
                 new Dictionary<string, object?> { ["power"] = "IMBALANCED_STUN", ["target"] = "self" },
             };
         }
+        // `SlumberPower.AfterDamageReceived` stuns the beetle with
+        // `SlumberingBeetle.WakeUpMove` as the stunned turn's body, and that
+        // body removes the Plating through the non-generic
+        // `PowerCmd.Remove(power)` overload, which the command scan cannot
+        // name. Without this the STUNNED state exported no body at all, and a
+        // consumer kept the Plating through the stunned turn and granted it
+        // as Block at that turn's end.
+        if (monsterName == "SlumberingBeetle" && MoveCalls(move, "SlumberingBeetle", "WakeUpMove"))
+        {
+            fx["removes"] = new[]
+            {
+                new Dictionary<string, object?> { ["power"] = "PlatingPower", ["target"] = "self" },
+            };
+        }
         switch ((monsterName, move.Id))
         {
             case ("Aeonglass", "INCREASING_INTENSITY_MOVE"):
