@@ -2668,6 +2668,18 @@ public static partial class McpMod
             var stats = BuildMonsterStats(monster);
             if (stats != null)
                 state["model_stats"] = stats;
+
+            // Fabricator.SpawnBot filters its private _lastSpawned out of the
+            // pool it rolls, and both pools share the field. Without it a
+            // consumer rolls over a bot the game cannot pick. Always present
+            // on a Fabricator: null until its first summon. Matched by name so
+            // the mod holds no hard reference to the monster class.
+            if (monster.GetType().Name == "Fabricator")
+            {
+                var field = monster.GetType().GetField("_lastSpawned", BindingFlags.Instance | BindingFlags.NonPublic);
+                if (field != null)
+                    state["last_spawned"] = (field.GetValue(monster) as MonsterModel)?.GetType().Name;
+            }
         }
 
         // Complete move graph plus its live cursor/history and the shared
