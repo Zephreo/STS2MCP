@@ -430,6 +430,78 @@ public static partial class McpMod
             return result;
         }
 
+        AddRunScreenState(result, runState, tree, multiplayer: false);
+
+        // Common run info
+        var runInfo = new Dictionary<string, object?>
+        {
+            ["act"] = runState.CurrentActIndex + 1,
+            ["floor"] = runState.TotalFloor,
+            ["ascension"] = runState.AscensionLevel
+        };
+        // Run RNG streams on every screen, not just in combat: map layout, "?"
+        // node contents and the encounter order are all rolled outside a battle.
+        // See McpMod.RngStreams.cs. battle.rng_streams carries the same block.
+        var runRng = BuildRngStreams(runState);
+        if (runRng != null)
+            runInfo["rng"] = runRng;
+        // Events already seen this run. RoomSet.EnsureNextEventIsValid skips
+        // past these when serving the next event, so a client replaying the
+        // event queue needs them to name the same event the game will.
+        runInfo["visited_event_ids"] = runState.VisitedEventIds.Select(id => id.Entry).ToList();
+        result["run"] = runInfo;
+
+        // The act's pre-rolled room queues. These decide which fight and which
+        // event sit behind each map node, and they are pure run state, so they
+        // ride along on every screen rather than only on the map.
+        var actInfo = BuildActState(runState);
+        if (actInfo != null)
+            result["act"] = actInfo;
+
+        // Completed runs on this profile. UnknownMapPointOdds.Roll forces the
+        // first three "?" rooms on a brand-new profile, so a client predicting
+        // them has to know whether that override is active.
+        try
+        {
+            result["profile"] = new Dictionary<string, object?>
+            {
+                ["number_of_runs"] = SaveManager.Instance.Progress.NumberOfRuns,
+                ["first_run_ironclad_present"] = HasFirstRunIronclad(runState)
+            };
+        }
+        catch { }
+
+        // Always include full player data (relics, potions, deck, etc.) on every screen
+        var _player = LocalContext.GetMe(runState);
+        if (_player != null)
+        {
+            result["player"] = BuildPlayerState(_player);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Works out which screen a run in progress is on and adds its state. Shared by the
+    /// singleplayer and multiplayer builders so the soft-lock guards below apply to both; only
+    /// the battle, map, event and treasure builders differ, the multiplayer ones adding votes,
+    /// bids and teammates on top of the singleplayer state.
+    /// </summary>
+    private static void AddRunScreenState(
+        Dictionary<string, object?> result,
+        RunState runState,
+        SceneTree? tree,
+        bool multiplayer)
+    {
+        Dictionary<string, object?> BattleFor(RunState rs, CombatRoom room) =>
+            multiplayer ? BuildMultiplayerBattleState(rs, room) : BuildBattleState(rs, room);
+        Dictionary<string, object?> MapFor(RunState rs) =>
+            multiplayer ? BuildMultiplayerMapState(rs) : BuildMapState(rs);
+        Dictionary<string, object?> EventFor(EventRoom room, RunState rs) =>
+            multiplayer ? BuildMultiplayerEventState(room, rs) : BuildEventState(room, rs);
+        Dictionary<string, object?> TreasureFor(TreasureRoom room, RunState rs) =>
+            multiplayer ? BuildMultiplayerTreasureState(room, rs) : BuildTreasureState(room, rs);
+
         // A map opened over a selection the run is waiting on hides that selection
         // (v0.111 NOverlayStack.Push); close it first so what follows sees the screen.
         CloseStrayMapOverPendingSelection();
@@ -567,7 +639,7 @@ public static partial class McpMod
             // choice or live dialogue; once it resolves (no pending action) we fall
             // through to "map" so the next node can be chosen (no deadlock).
             result["state_type"] = "event";
-            result["event"] = BuildEventState(pendingEvent, runState);
+            result["event"] = EventFor(pendingEvent, runState);
         }
         else if (currentRoom is TreasureRoom pendingTreasure
                  && TreasureHasPendingAction())
@@ -579,7 +651,7 @@ public static partial class McpMod
             // while there is a chest still to open or a relic still to pick; once
             // the room is finished (nothing pending) we fall through to "map".
             result["state_type"] = "treasure";
-            result["treasure"] = BuildTreasureState(pendingTreasure, runState);
+            result["treasure"] = TreasureFor(pendingTreasure, runState);
         }
         else if (currentRoom is MerchantRoom pendingShop
                  && NMerchantRoom.Instance != null
@@ -654,8 +726,11 @@ public static partial class McpMod
         else if (mapIsOpen)
         {
             result["state_type"] = "map";
-            result["map"] = BuildMapState(runState);
-            AddBlockedMapDiagnostics(result, currentRoom, topOverlay);
+            result["map"] = MapFor(runState);
+            // Singleplayer only: a co-op map is also untravelable while it waits on the
+            // other players' votes, which is not a blocked room.
+            if (!multiplayer)
+                AddBlockedMapDiagnostics(result, currentRoom, topOverlay);
         }
         else if (currentRoom is CombatRoom combatRoom)
         {
@@ -667,12 +742,12 @@ public static partial class McpMod
                 {
                     result["state_type"] = "hand_select";
                     result["hand_select"] = BuildHandSelectState(playerHand, runState);
-                    result["battle"] = BuildBattleState(runState, combatRoom);
+                    result["battle"] = BattleFor(runState, combatRoom);
                 }
                 else
                 {
                     result["state_type"] = combatRoom.RoomType.ToString().ToLower(); // monster, elite, boss
-                    result["battle"] = BuildBattleState(runState, combatRoom);
+                    result["battle"] = BattleFor(runState, combatRoom);
                 }
             }
             else
@@ -682,7 +757,7 @@ public static partial class McpMod
                 if (IsMapScreenOpenOrVisible())
                 {
                     result["state_type"] = "map";
-                    result["map"] = BuildMapState(runState);
+                    result["map"] = MapFor(runState);
                 }
                 else
                 {
@@ -696,7 +771,7 @@ public static partial class McpMod
             if (IsMapScreenOpenOrVisible())
             {
                 result["state_type"] = "map";
-                result["map"] = BuildMapState(runState);
+                result["map"] = MapFor(runState);
             }
             else if (eventRoom.CanonicalEvent is FakeMerchant)
             {
@@ -706,20 +781,20 @@ public static partial class McpMod
             else
             {
                 result["state_type"] = "event";
-                result["event"] = BuildEventState(eventRoom, runState);
+                result["event"] = EventFor(eventRoom, runState);
             }
         }
         else if (currentRoom is MapRoom)
         {
             result["state_type"] = "map";
-            result["map"] = BuildMapState(runState);
+            result["map"] = MapFor(runState);
         }
         else if (currentRoom is MerchantRoom merchantRoom)
         {
             if (IsMapScreenOpenOrVisible())
             {
                 result["state_type"] = "map";
-                result["map"] = BuildMapState(runState);
+                result["map"] = MapFor(runState);
             }
             else
             {
@@ -732,7 +807,7 @@ public static partial class McpMod
             if (IsMapScreenOpenOrVisible())
             {
                 result["state_type"] = "map";
-                result["map"] = BuildMapState(runState);
+                result["map"] = MapFor(runState);
             }
             else
             {
@@ -745,12 +820,12 @@ public static partial class McpMod
             if (IsMapScreenOpenOrVisible())
             {
                 result["state_type"] = "map";
-                result["map"] = BuildMapState(runState);
+                result["map"] = MapFor(runState);
             }
             else
             {
                 result["state_type"] = "treasure";
-                result["treasure"] = BuildTreasureState(treasureRoom, runState);
+                result["treasure"] = TreasureFor(treasureRoom, runState);
             }
         }
         else if (currentRoom == null && tree?.Root != null)
@@ -782,56 +857,8 @@ public static partial class McpMod
             && overlayStateType is string overlayType
             && overlayType is "card_select" or "bundle_select")
         {
-            result["battle"] = BuildBattleState(runState, overlayCombat);
+            result["battle"] = BattleFor(runState, overlayCombat);
         }
-
-        // Common run info
-        var runInfo = new Dictionary<string, object?>
-        {
-            ["act"] = runState.CurrentActIndex + 1,
-            ["floor"] = runState.TotalFloor,
-            ["ascension"] = runState.AscensionLevel
-        };
-        // Run RNG streams on every screen, not just in combat: map layout, "?"
-        // node contents and the encounter order are all rolled outside a battle.
-        // See McpMod.RngStreams.cs. battle.rng_streams carries the same block.
-        var runRng = BuildRngStreams(runState);
-        if (runRng != null)
-            runInfo["rng"] = runRng;
-        // Events already seen this run. RoomSet.EnsureNextEventIsValid skips
-        // past these when serving the next event, so a client replaying the
-        // event queue needs them to name the same event the game will.
-        runInfo["visited_event_ids"] = runState.VisitedEventIds.Select(id => id.Entry).ToList();
-        result["run"] = runInfo;
-
-        // The act's pre-rolled room queues. These decide which fight and which
-        // event sit behind each map node, and they are pure run state, so they
-        // ride along on every screen rather than only on the map.
-        var actInfo = BuildActState(runState);
-        if (actInfo != null)
-            result["act"] = actInfo;
-
-        // Completed runs on this profile. UnknownMapPointOdds.Roll forces the
-        // first three "?" rooms on a brand-new profile, so a client predicting
-        // them has to know whether that override is active.
-        try
-        {
-            result["profile"] = new Dictionary<string, object?>
-            {
-                ["number_of_runs"] = SaveManager.Instance.Progress.NumberOfRuns,
-                ["first_run_ironclad_present"] = HasFirstRunIronclad(runState)
-            };
-        }
-        catch { }
-
-        // Always include full player data (relics, potions, deck, etc.) on every screen
-        var _player = LocalContext.GetMe(runState);
-        if (_player != null)
-        {
-            result["player"] = BuildPlayerState(_player);
-        }
-
-        return result;
     }
 
     /// <summary>Describe one character-select button, or null when it carries no
