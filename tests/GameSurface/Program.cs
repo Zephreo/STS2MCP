@@ -53,6 +53,25 @@ static bool CheckGameSurface(string path, string branch, bool publicBeta)
                 Require(ns, typeName, name);
         }
 
+        // For a binding whose TYPE the compiler already pins (a `typeof(...)` in the mod) or that
+        // the mod itself finds by type name: only the member is version-sensitive, so the type is
+        // matched by name in any namespace.
+        void RequireOnTypeNamed(string typeName, string name, int? parameters = null)
+        {
+            foreach (var ((_, candidate), type) in types)
+            {
+                if (candidate != typeName)
+                    continue;
+                if (parameters == null && type.GetFields().Any(handle =>
+                        metadata.GetString(metadata.GetFieldDefinition(handle).Name) == name))
+                    return;
+                if (parameters != null && type.GetMethods().Any(handle =>
+                        MatchesMethod(metadata, handle, name, parameters.Value)))
+                    return;
+            }
+            missing.Add($"{typeName}.{name}" + (parameters == null ? "" : $" ({parameters} parameters)"));
+        }
+
         const string core = "MegaCrit.Sts2.Core.";
         const string mainMenu = core + "Nodes.Screens.MainMenu";
         const string cardSelection = core + "Nodes.Screens.CardSelection";
@@ -265,6 +284,30 @@ static bool CheckGameSurface(string path, string branch, bool publicBeta)
             Require(core + "Nodes.Screens", "NRewardsScreen", "OnProceedButtonPressed", 1);
         }
 
+        // McpMod.Prediction.cs builds each enemy's intent_machine from MonsterMoveStateMachine's
+        // private cursor fields and ConditionalBranchState's private States; McpMod.MoveEffects.cs
+        // reads each MoveState's `_onPerform` callback. Every read is null-tolerant, so a rename
+        // drops intent_machine (or a move's effects) for every enemy without an error.
+        void CheckIntentMachine()
+        {
+            const string machine = core + "MonsterMoves.MonsterMoveStateMachine";
+            RequireFields(machine, "MonsterMoveStateMachine", "_currentState", "_initialState", "_performedFirstMove");
+            Require(machine, "ConditionalBranchState", "get_States", 0);
+            Require(machine, "MoveState", "_onPerform");
+        }
+
+        // Private model state exported beside a creature, power or act, each read null-tolerantly:
+        // the Fabricator's `_lastSpawned` (matched by type name in McpMod.StateBuilder.cs),
+        // PowerModel's `_internalData`, ActModel's `_rooms` (BuildActState) and
+        // CombatHistoryEntry's private RoundNumber (McpMod.MultiplayerState.cs).
+        void CheckModelExports()
+        {
+            RequireOnTypeNamed("Fabricator", "_lastSpawned");
+            RequireOnTypeNamed("PowerModel", "_internalData");
+            RequireOnTypeNamed("ActModel", "_rooms");
+            Require(core + "Combat.History", "CombatHistoryEntry", "get_RoundNumber", 0);
+        }
+
         CheckMerchant();
         CheckCardSelectionScreens();
         CheckRewardScreens();
@@ -279,6 +322,8 @@ static bool CheckGameSurface(string path, string branch, bool publicBeta)
         CheckCardExports();
         CheckPatchTargets();
         CheckStaleProceedGuards();
+        CheckIntentMachine();
+        CheckModelExports();
 
         if (missing.Count == 0)
         {
