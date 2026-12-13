@@ -1304,6 +1304,7 @@ Run has ended.
   "state_type": "game_over",
   "game_over": {
     "message": "Run ended.",
+    "victory": false,   // true when the run was won (mod 0.5.17+); the screen shows for wins too
     "options": ["main_menu"]
   },
   "run": { ... },
@@ -1311,7 +1312,7 @@ Run has ended.
 }
 ```
 
-Use `menu_select` with `main_menu` to return to the main menu. `continue` is not advertised because it is not an actionable game-over option.
+Reported by both the singleplayer and multiplayer endpoints. Use `menu_select` with `main_menu` to return to the main menu. `continue` is not advertised because it is not an actionable game-over option.
 
 ### `overlay` — Unhandled Overlay (catch-all)
 

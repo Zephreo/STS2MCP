@@ -146,7 +146,7 @@ public static partial class McpMod
 
     /// <summary>
     /// Closes a map that covers a selection the run is waiting on, so the selection is shown again.
-    /// Called on the main thread before a singleplayer state is built.
+    /// Called on the main thread before a run's state is built; does nothing in multiplayer.
     /// </summary>
     /// <remarks>
     /// Only the three pending-selection screens qualify: each is removed from the overlay stack once
