@@ -1529,52 +1529,30 @@ public static partial class McpMod
     }
 
     /// <summary>
-    /// Returns connected load-lobby player IDs and readiness across game versions.
+    /// Returns connected load-lobby player IDs and readiness.
     /// </summary>
     private static Dictionary<ulong, bool> GetLoadLobbyPlayers(LoadRunLobby lobby)
     {
         var result = new Dictionary<ulong, bool>();
 
-        // v0.110 folds connection and readiness into a Players collection of
-        // LoadRunLobbyPlayer structs. Read its fields without referencing that
-        // beta-only type so the same DLL remains loadable on the main branch.
-        if (SafeGet(() => GetInstanceMemberValue(lobby, "Players")) is IEnumerable players)
-        {
-            foreach (var player in players)
-            {
-                if (player == null)
-                    continue;
-                var id = SafeGet(() => GetInstanceMemberValue(player, "id"));
-                var ready = SafeGet(() => GetInstanceMemberValue(player, "isReady"));
-                if (id != null && ready is bool isReady)
-                {
-                    try { result[Convert.ToUInt64(id)] = isReady; }
-                    catch { }
-                }
-            }
-            return result;
-        }
-
-        // Main-branch builds expose the connected IDs separately and retain a
-        // method for querying each player's ready flag.
-        if (SafeGet(() => GetInstanceMemberValue(lobby, "ConnectedPlayerIds")) is not IEnumerable connectedIds)
+        // v0.111 folds connection and readiness into a Players collection of
+        // LoadRunLobbyPlayer structs (GameSurface CheckLobbies pins it). Read its
+        // fields by name so the mod never names that struct; the older
+        // ConnectedPlayerIds + IsPlayerReady pair is gone.
+        if (SafeGet(() => GetInstanceMemberValue(lobby, "Players")) is not IEnumerable players)
             return result;
 
-        var readyMethod = lobby.GetType().GetMethod(
-            "IsPlayerReady",
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
-            null,
-            new[] { typeof(ulong) },
-            null);
-        foreach (var rawId in connectedIds)
+        foreach (var player in players)
         {
-            try
+            if (player == null)
+                continue;
+            var id = SafeGet(() => GetInstanceMemberValue(player, "id"));
+            var ready = SafeGet(() => GetInstanceMemberValue(player, "isReady"));
+            if (id != null && ready is bool isReady)
             {
-                var id = Convert.ToUInt64(rawId);
-                var ready = SafeGet(() => readyMethod?.Invoke(lobby, new object[] { id })) as bool? ?? false;
-                result[id] = ready;
+                try { result[Convert.ToUInt64(id)] = isReady; }
+                catch { }
             }
-            catch { }
         }
         return result;
     }
@@ -1913,21 +1891,10 @@ public static partial class McpMod
             state["exhaust_pile"] = BuildPileCardList(combatState.ExhaustPile.Cards, PileType.Exhaust);
             state["play_pile"] = BuildPileCardList(combatState.PlayPile.Cards, PileType.Play);
 
-            // Alchemize uses this exact ordered unlocked domain before its
-            // rarity and item rolls on CombatPotionGeneration.
-            try
-            {
-                state["combat_potion_generation_pool"] = player.Character.PotionPool
-                    .GetUnlockedPotions(player.UnlockState)
-                    .Concat(ModelDb.PotionPool<SharedPotionPool>().GetUnlockedPotions(player.UnlockState))
-                    .Where(potion => potion.CanBeGeneratedInCombat)
-                    .Select(BuildPotionInfo)
-                    .ToList();
-            }
-            catch { /* an unavailable pool must not break combat state */ }
-        // Card-generation and transformation domains are static for a run and
-        // are served by GET /api/v1/cardpools instead; rebuilding them here
-        // cost a full pool enumeration per distinct deck card, every poll.
+        // Card-generation, transformation and potion-generation domains are
+        // static for a run and are served by GET /api/v1/cardpools and
+        // GET /api/v1/potionpools instead; rebuilding them here cost a full
+        // pool enumeration every poll.
 
             // Orbs
             AddOrbsState(state, player);

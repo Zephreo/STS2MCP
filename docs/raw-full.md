@@ -694,8 +694,10 @@ combat, for backwards compatibility.
 }
 ```
 
-On beta v0.110+, each stream entry uses the following shape instead. All four
-values are unsigned 64-bit integers:
+The stream entries above (and in `player.rng` below) are written
+`{ "seed": …, "counter": … }` for brevity. Since game v0.110 the seed is
+unrecoverable, so the mod sends each stream's live generator state instead.
+All four values are unsigned 64-bit integers:
 
 ```jsonc
 "shuffle": {

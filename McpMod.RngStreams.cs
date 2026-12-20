@@ -241,36 +241,24 @@ public static partial class McpMod
     }
 
     /// <summary>
-    /// Stable builds expose {seed, counter}; beta builds expose {state, counter}.
+    /// Exports a stream as {state, counter}: the live xoshiro state words and the
+    /// consumed-value counter.
     /// </summary>
     private static Dictionary<string, object?>? RngCoords(object? rng)
     {
         if (rng == null)
             return null;
 
-        // Main-branch builds through v0.107 expose the constructor seed and a
-        // consumed-value counter directly. Keep that wire shape unchanged.
-        var seed = SafeGet(() => GetInstanceMemberValue(rng, "Seed"));
-        var counter = SafeGet(() => GetInstanceMemberValue(rng, "Counter"));
-        if (seed != null && counter != null)
-        {
-            return new Dictionary<string, object?>
-            {
-                ["seed"] = seed,
-                ["counter"] = counter,
-            };
-        }
-
-        // v0.110 made the seed unrecoverable and serializes the live xoshiro
-        // state instead. Reflection keeps this DLL loadable on older builds,
-        // where neither ToSerializable nor SerializableRng exists.
+        // Since v0.110 the seed is unrecoverable and Rng.ToSerializable() returns
+        // the live state as a SerializableRng. The {seed, counter} shape games
+        // through v0.107 exposed is gone; v0.111.1 is the oldest supported build.
         var serialized = SafeGet(() => rng.GetType()
             .GetMethod("ToSerializable", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null)
             ?.Invoke(rng, null));
         if (serialized == null)
             return null;
 
-        counter = SafeGet(() => GetInstanceMemberValue(serialized, "counter"));
+        var counter = SafeGet(() => GetInstanceMemberValue(serialized, "counter"));
         var state = new object?[4];
         for (int i = 0; i < state.Length; i++)
             state[i] = SafeGet(() => GetInstanceMemberValue(serialized, $"state{i}"));
