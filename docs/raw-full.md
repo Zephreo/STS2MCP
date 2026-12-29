@@ -420,6 +420,14 @@ Reached via the `multiplayer` submenu's `load` option (host) or by joining a hos
 }
 ```
 
+#### Setting ascension
+
+On `character_select` and `custom_run`, select the character first, then post
+`{"action":"set_ascension","level":5}` before embarking. Singleplayer and host
+lobbies report `ascension` and `max_ascension`. For singleplayer Random,
+`random_max_ascension` is the highest level every possible character can play.
+The game clamps higher selections after rolling the character.
+
 #### `custom_run` — Custom run setup (seeded runs)
 
 Reached from the `singleplayer` (or `multiplayer_host`) submenu via `custom`. This is

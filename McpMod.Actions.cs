@@ -38,6 +38,7 @@ using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using MegaCrit.Sts2.Core.Nodes.Screens.GameOverScreen;
 using MegaCrit.Sts2.Core.Nodes.Screens.Timeline;
 using MegaCrit.Sts2.Core.Nodes.Screens.ProfileScreen;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
 using Godot;
 
 namespace STS2_MCP;
@@ -1945,7 +1946,7 @@ public static partial class McpMod
         };
     }
 
-    /// <summary>Set the run ascension level on the (open) character select screen.
+    /// <summary>Set the run ascension level on standard or custom run setup.
     /// The panel's AscensionLevelChanged signal makes the screen sync the lobby,
     /// which is what embark reads — same path as clicking the arrows.</summary>
     internal static Dictionary<string, object?> ExecuteSetAscension(Dictionary<string, JsonElement> data)
@@ -1959,24 +1960,31 @@ public static partial class McpMod
             return Error("'level' must be >= 0");
 
         var tree = Godot.Engine.GetMainLoop() as SceneTree;
-        var charSelect = tree?.Root != null ? FindFirst<NCharacterSelectScreen>(tree.Root) : null;
-        if (charSelect == null || !IsNodeVisible(charSelect))
-            return Error("Character select screen is not open");
+        if (tree?.Root == null)
+            return Error("Run setup is not open");
+
+        // Match menu_select's precedence when multiple submenus are mounted.
+        var custom = FindFirst<NCustomRunScreen>(tree.Root);
+        var standard = FindFirst<NCharacterSelectScreen>(tree.Root);
+        CanvasItem? screen = custom != null && IsNodeVisible(custom) ? custom : standard;
+        if (screen == null || !IsNodeVisible(screen))
+            return Error("Character select or custom run setup is not open");
         if (IsCharacterSelectionBusy())
             return Error("Character selection is busy (unlock animation in progress); retry in a moment.");
 
-        if (GetInstanceFieldValue(charSelect, "_ascensionPanel") is not NAscensionPanel panel)
+        var lobby = screen is NCustomRunScreen setup ? setup.Lobby : standard!.Lobby;
+        if (lobby == null || lobby.NetService.Type == NetGameType.Client)
+            return Error("Only a singleplayer or host lobby can set ascension");
+        if (GetInstanceFieldValue(screen, "_ascensionPanel") is not NAscensionPanel panel)
             return Error("Ascension panel not found");
 
-        int maxAscension = 0;
-        if (GetInstanceFieldValue(panel, "_maxAscension") is int max)
-            maxAscension = max;
+        int maxAscension = lobby.MaxAscension;
         if (level > maxAscension)
-            return Error(
-                $"Ascension {level} is not unlocked (max {maxAscension} for the selected " +
-                "character). Select the character first; the cap is per-character.");
+            return Error($"Ascension {level} is not unlocked (max {maxAscension} for this selection)");
 
         panel.SetAscensionLevel(level);
+        if (lobby.Ascension != level)
+            return Error($"Lobby stayed at ascension {lobby.Ascension} after requesting {level}");
         return new Dictionary<string, object?>
         {
             ["status"] = "ok",

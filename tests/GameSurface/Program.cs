@@ -168,8 +168,7 @@ static bool CheckGameSurface(string path, string branch, bool publicBeta)
         {
             RequireFields(characterSelect, "NCharacterSelectScreen", "_selectedButton", "_ascensionPanel",
                 "_embarkButton", "_backButton", "_unreadyButton");
-            Require(characterSelect, "NAscensionPanel", "_maxAscension");
-            RequireFields(core + "Nodes.Screens.CustomRun", "NCustomRunScreen", "_selectedButton", "_seedInput",
+            RequireFields(core + "Nodes.Screens.CustomRun", "NCustomRunScreen", "_selectedButton", "_seedInput", "_ascensionPanel",
                 "_confirmButton", "_backButton", "_unreadyButton");
             RequireFields(characterSelect, "NMultiplayerLoadGameScreen", "_runLobby", "_confirmButton",
                 "_backButton", "_unreadyButton");
