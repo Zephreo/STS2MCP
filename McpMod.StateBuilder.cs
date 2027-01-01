@@ -932,6 +932,21 @@ public static partial class McpMod
         }
     }
 
+    // BeginRunLocally rolls from AllCharacters, then clamps to the resolved
+    // character's cap. Random's UI cap is the maximum, not a guarantee.
+    private static void AddSetupAscension(Dictionary<string, object?> result, StartRunLobby lobby)
+    {
+        result["ascension"] = lobby.Ascension;
+        result["max_ascension"] = lobby.MaxAscension;
+        if (lobby.NetService.Type == NetGameType.Singleplayer &&
+            lobby.LocalPlayer.character is MegaCrit.Sts2.Core.Models.Characters.RandomCharacter)
+        {
+            var progress = SaveManager.Instance.Progress;
+            result["random_max_ascension"] = ModelDb.AllCharacters.Min(
+                character => progress.GetStatsForCharacter(character.Id)?.MaxAscension ?? 0);
+        }
+    }
+
     /// <summary>Custom run setup screen (NCustomRunScreen).
     ///
     /// Distinct from `character_select`: it owns the seed field, the modifier
@@ -984,8 +999,7 @@ public static partial class McpMod
             if (lobby != null)
             {
                 result["seed"] = lobby.Seed;
-                result["ascension"] = lobby.Ascension;
-                result["max_ascension"] = lobby.MaxAscension;
+                AddSetupAscension(result, lobby);
                 result["modifiers"] = lobby.Modifiers.Select(m => m.Id.ToString()).ToList();
                 if (lobby.NetService != null && lobby.NetService.Type.IsMultiplayer())
                     result["lobby"] = BuildStartRunLobbyState(lobby);
@@ -1067,18 +1081,8 @@ public static partial class McpMod
         catch { }
         result["selection_busy"] = IsCharacterSelectionBusy();
 
-        // Ascension picker state (SP: panel becomes visible once the selected
-        // character has any ascension unlocked; max is per-character).
-        try
-        {
-            if (GetInstanceFieldValue(charSelect, "_ascensionPanel") is NAscensionPanel ascPanel)
-            {
-                result["ascension"] = ascPanel.Ascension;
-                if (GetInstanceFieldValue(ascPanel, "_maxAscension") is int maxAscension)
-                    result["max_ascension"] = maxAscension;
-            }
-        }
-        catch { }
+        if (charSelect.Lobby != null)
+            AddSetupAscension(result, charSelect.Lobby);
 
         var embarkBtn = GetInstanceFieldValue(charSelect, "_embarkButton");
         if (embarkBtn is NClickableControl embarkClickable && IsNodeVisible(embarkClickable))
